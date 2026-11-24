@@ -1,6 +1,8 @@
 package actress
 
-import "context"
+import (
+	"context"
+)
 
 // --- ETRemote function to be used by both nodes
 // remoteCh := make(chan Event)
@@ -76,6 +78,27 @@ func ETRemoteChannelReadWriteFn() ETFunc {
 				case <-ctx.Done():
 				}
 			}
+		}
+
+		return fn
+	}
+	return fn
+}
+
+// ETRemoteChannels are used to start up all the actors needed to
+// for local only channel delivery.
+const ETRemoteChannels EventName = "ETRemoteChannels"
+
+func ETRemoteChannelsFn(remoteCh chan Event) ETFunc {
+	fn := func(ctx context.Context, p *Process) func() {
+		fn := func() {
+			p.SignalReady()
+
+			NewProcess(p.Ctx, p, ETChannelRead, ETChannelReadFn(remoteCh)).Act()
+			NewProcess(p.Ctx, p, ETChannelWrite, ETChannelWriteFn(remoteCh)).Act()
+			NewProcess(p.Ctx, p, ETRemote, ETRemoteChannelReadWriteFn()).Act()
+
+			<-ctx.Done()
 		}
 
 		return fn
