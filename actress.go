@@ -223,6 +223,12 @@ type Process struct {
 	readyCh chan struct{} `json:"-"`
 	// Ensures readyCh is closed at most once to avoid races/double-close
 	readyOnce sync.Once
+	// How long WaitForReady waits for the process function to call SignalReady
+	// before assuming it forgot, and continuing anyway. 0 means defaultReadyTimeout.
+	// An actor that must be genuinely ready before startup continues (eg. a NATS
+	// subscriber, where starting-but-not-subscribed silently drops events) sets a
+	// longer value so the real signal arrives before the timeout fabricates one.
+	ReadyTimeout time.Duration
 	// Channel to receive events into the process function.
 	InCh chan Event `json:"-"`
 	// Channel to send events to be picked up by other processes.
@@ -680,21 +686,30 @@ func (p *Process) SignalReady() {
 	})
 }
 
+// defaultReadyTimeout is how long WaitForReady waits for SignalReady before
+// assuming the process function forgot to signal, and continuing anyway.
+const defaultReadyTimeout = time.Millisecond * 5
+
 // WaitForReady waits for the process function to be ready and started for the specific process.
 func (p *Process) WaitForReady() {
 	if p.readyCh != nil {
+		timeout := p.ReadyTimeout
+		if timeout == 0 {
+			timeout = defaultReadyTimeout
+		}
 		select {
 		// If the channel is closed by the user inside the p.fn function, the process function is started.
 		case <-p.readyCh:
 			if slog.Default().Enabled(p.Ctx, slog.LevelDebug) {
 				slog.Debug("WaitForReady", "is ready", p.Event, "on node", p.Config.NodeName)
 			}
-		// If the timeout is reached, there the user have most likely forgotten to call the SignalReady function,
-		// so we wait for the defined amout of time, and assume that the process is ready.
-		case <-time.After(time.Millisecond * 5):
-			if slog.Default().Enabled(p.Ctx, slog.LevelDebug) {
-				slog.Debug("WaitForReady", "should be ready, signal ready based on TIMEOUT", p.Event, "on node", p.Config.NodeName)
-			}
+		// If the timeout is reached, the process function either forgot to call
+		// SignalReady or is still starting. Startup continues assuming it is ready,
+		// but this is now logged as a warning, since continuing past a process that
+		// is not actually ready can silently drop work. Actors that need real
+		// readiness set a longer ReadyTimeout so the real signal comes first.
+		case <-time.After(timeout):
+			slog.Warn("WaitForReady", "did not signal ready within timeout, assuming ready", p.Event, "on node", p.Config.NodeName, "timeout", timeout)
 		}
 	}
 }
