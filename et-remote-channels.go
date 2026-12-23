@@ -76,6 +76,7 @@ func ETRemoteChannelReadWriteFn() ETFunc {
 					p.AddEvent(evToSend)
 
 				case <-ctx.Done():
+					return
 				}
 			}
 		}
